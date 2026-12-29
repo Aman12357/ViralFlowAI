@@ -56,3 +56,23 @@ The deployed Worker needs the D1 binding named `DB` pointing to `viralflowai-db`
 ## Safety
 
 Only process videos the user owns or has permission to use. Do not scrape private content or bypass platform controls. Do not store raw social OAuth tokens. This is an MVP scaffold, not a production-ready autonomous publishing system.
+
+## Local Windows storage bridge
+
+Cloudflare R2 is not required. The optional local agent uses the Windows PC as the video workspace:
+
+- Storage root: `C:\ViralFlowAI\storage`
+- Folders: `originals`, `licensed-clips`, `generated`, `rendered`, `published`, `inbox`, and `failed`.
+- The agent makes outbound HTTPS requests to the Worker; it does not open a listening port or expose the PC filesystem.
+- Device pairing uses a one-time code (10-minute expiry). The Worker stores only a hash of the device token; the token is shown only once and can be revoked from the dashboard.
+- Agent credentials are stored under `%LOCALAPPDATA%\ViralFlowAI\agent.json`, separate from media files.
+
+### Setup on Windows
+
+1. Clone or download this repository.
+2. Install Python 3.10 or newer.
+3. From the repository root, run `python apps/local-agent/agent.py --enroll`.
+4. In the dashboard, sign in and generate a one-time pairing code under **Local PC storage**.
+5. Paste the code into the agent prompt. Keep the agent running while the PC is online.
+
+The first bridge version securely claims queued job metadata and writes manifests into `C:\ViralFlowAI\storage\inbox`. It does not yet render videos, accept large uploads from the browser, or publish to social platforms. Those stages will be added separately. The PC must be awake and connected to the internet to receive jobs.
