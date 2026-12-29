@@ -108,7 +108,7 @@ export default {
     const statusMatch=path.match(/^\/api\/agent\/jobs\/([0-9a-f-]{36})\/status$/i);
     if(statusMatch&&method==="POST"){
       const status=String(body.status||"");
-      if(!["rendering","checking","ready","failed"].includes(status))return fail("Invalid job status");
+      if(!["queued","rendering","checking","ready","failed"].includes(status))return fail("Invalid job status");
       const result=await env.DB.prepare("UPDATE video_jobs SET status=?,error_message=?,updated_at=? WHERE id=? AND user_id=? AND local_device_id=? AND status IN ('discovering','rendering','checking')").bind(status, status==="failed"?String(body.error||"Processing failed").slice(0,1000):null, now, statusMatch[1], device.user_id, device.id).run();
       if(!result.meta||result.meta.changes!==1)return fail("Job not found, not claimed by this device, or already completed",409);
       return json({ok:true,id:statusMatch[1],status});
