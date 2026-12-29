@@ -46,7 +46,7 @@ enter();
 </script></body></html>`;
 const json = (data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const fail=(message,status=400)=>json({error:message},status);
-async function derive(password,salt){const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveBits"]);const bits=await crypto.subtle.deriveBits({name:"PBKDF2",salt,iterations:150000,hash:"SHA-256"},key,256);return new Uint8Array(bits)}
+async function derive(password,salt){const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveBits"]);const bits=await crypto.subtle.deriveBits({name:"PBKDF2",salt,iterations:100000,hash:"SHA-256"},key,256);return new Uint8Array(bits)}
 function b64(bytes){let s="";for(const b of bytes)s+=String.fromCharCode(b);return btoa(s).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_")}
 async function tokenHash(token){const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token));return b64(new Uint8Array(digest))}
 async function createSession(env,userId){const token=b64(crypto.getRandomValues(new Uint8Array(32)));const hash=await tokenHash(token);const expires=new Date(Date.now()+86400000).toISOString();await env.DB.prepare("INSERT INTO user_sessions(id,user_id,token_hash,expires_at) VALUES(?,?,?,?)").bind(crypto.randomUUID(),userId,hash,expires).run();return token}
@@ -67,7 +67,7 @@ export default {
     if(name.length<2||name.length>80)return fail("Name must be 2–80 characters");
     const existing=await env.DB.prepare("SELECT id FROM app_users WHERE email=?").bind(email).first();if(existing)return fail("An account with this email already exists",409);
     const id=crypto.randomUUID(),salt=crypto.getRandomValues(new Uint8Array(16)),hash=await derive(password,salt);
-    await env.DB.prepare("INSERT INTO app_users(id,email,password_hash,display_name) VALUES(?,?,?,?)").bind(id,email,"pbkdf2$150000$"+b64(salt)+"$"+b64(hash),name).run();
+    await env.DB.prepare("INSERT INTO app_users(id,email,password_hash,display_name) VALUES(?,?,?,?)").bind(id,email,"pbkdf2$100000$"+b64(salt)+"$"+b64(hash),name).run();
     const token=await createSession(env,id);return json({token,user:{id,email,display_name:name}},201)
    }
    if(path==="/api/auth/login"&&method==="POST"){
