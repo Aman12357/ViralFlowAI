@@ -48,7 +48,10 @@ def enroll():
     if not code:
         raise SystemExit("Pairing code is required.")
     name = platform.node() or "Windows PC"
-    result = request("/api/agent/enroll", "POST", {"pair_code": code, "device_name": name})
+    try:
+        result = request("/api/agent/enroll", "POST", {"pair_code": code, "device_name": name})
+    except RuntimeError as exc:
+        raise SystemExit("Pairing failed. " + str(exc)) from exc
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     CONFIG_FILE.write_text(json.dumps({"device_id": result["device_id"], "device_token": result["device_token"]}), encoding="utf-8")
     try:
