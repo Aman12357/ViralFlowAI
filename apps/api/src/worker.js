@@ -13,10 +13,10 @@ const html = String.raw`<!doctype html>
 <section id="app" class="hidden">
 <header class="top"><div><div class="brand">Viral<span>Flow</span> AI</div><div class="sub">Short-video studio · Instagram Reels + YouTube Shorts</div></div><button class="btn secondary" id="logoutBtn">Sign out</button></header>
 <div class="stats"><div class="stat"><b id="campaignCount">0</b><small>Campaigns</small></div><div class="stat"><b id="jobCount">0</b><small>Video jobs</small></div><div class="stat"><b>OFF</b><small>Auto-publishing</small></div></div>
-<div class="grid"><section class="card"><h2>Create a video job</h2><div class="field"><label>Video title</label><input id="jobTitle" placeholder="e.g. 3 AI tools worth trying"></div><div class="row"><div class="field"><label>Format</label><select id="jobType"><option value="original">Original AI video</option><option value="clip">Clip from my licensed video</option></select></div><div class="field"><label>Niche</label><select id="niche"><option>AI & Technology</option><option>Education</option><option>Business</option><option>Gaming</option><option>Fitness</option><option>Entertainment</option><option>Motivation</option><option>Other</option></select></div></div>
+<div class="grid"><section class="card"><h2>Create a video job</h2><div class="field"><label>Video title</label><input id="jobTitle" placeholder="e.g. 3 AI tools worth trying"></div><div class="field"><label>Licensed YouTube video ID</label><input id="sourceVideoId" maxlength="11" placeholder="11-character video ID"><span class="muted">Provide the ID of a video whose original file you have permission to edit. Put that file in C:\\ViralFlowAI\\storage\\intake\\VIDEO_ID.mp4.</span></div><div class="row"><div class="field"><label>Format</label><select id="jobType"><option value="clip">Clip from my licensed video</option></select></div><div class="field"><label>Niche</label><select id="niche"><option>AI & Technology</option><option>Education</option><option>Business</option><option>Gaming</option><option>Fitness</option><option>Entertainment</option><option>Motivation</option><option>Other</option></select></div></div>
 <div class="field"><label>Platforms</label><select id="platforms"><option value='["youtube","instagram"]'>YouTube Shorts + Instagram Reels</option><option value='["youtube"]'>YouTube Shorts</option><option value='["instagram"]'>Instagram Reels</option></select></div>
 <label class="muted"><input id="rights" type="checkbox"> I own or have permission to use all source material for this job.</label>
-<div class="notice">Jobs are saved to your workspace. Video rendering, social OAuth and publishing integrations are not enabled yet.</div><button class="btn" id="createJob">Add to queue</button><div id="jobError" class="error"></div></section>
+<div class="notice">Your paired Windows PC will render this job locally when the licensed source file is present. Public publishing remains disabled.</div><button class="btn" id="createJob">Add to queue</button><div id="jobError" class="error"></div></section>
 <section class="card"><h2>Campaigns</h2><div class="field"><label>Campaign name</label><input id="campaignName" placeholder="My short-video channel"></div><div class="field"><label>Niches (comma separated)</label><input id="campaignNiches" placeholder="AI, education, business"></div><button class="btn secondary" id="createCampaign">Create campaign</button><div id="campaigns" class="list" style="margin-top:15px"></div></section></div>
 <section class="card" style="margin-top:18px"><h2>Local PC storage</h2><p class="muted">Pair this account with your Windows PC to receive jobs and save manifests under C:\\ViralFlowAI.</p><button class="btn secondary" id="pairDevice">Generate one-time pairing code</button><div id="pairCode" class="notice hidden"></div><div id="devices" class="list" style="margin-top:12px"><div class="empty">No local devices connected.</div></div></section>
 <section class="card" style="margin-top:18px"><h2>Recent video jobs</h2><div id="jobs" class="list"><div class="empty">No jobs yet.</div></div></section>
@@ -32,7 +32,7 @@ async function enter(){try{await api("/api/me");showApp(true);await refresh();aw
 async function auth(mode){$("authError").textContent="";try{const d=await api("/api/auth/"+mode,"POST",{email:$("email").value,password:$("password").value,display_name:$("displayName").value});token=d.token;localStorage.setItem("vf_token",token);await enter()}catch(e){$("authError").textContent=e.message}}
 $("loginBtn").onclick=()=>auth("login");$("registerBtn").onclick=()=>auth("register");$("logoutBtn").onclick=()=>{token="";localStorage.removeItem("vf_token");showApp(false)};
 $("createCampaign").onclick=async()=>{try{await api("/api/campaigns","POST",{name:$("campaignName").value,niches:$("campaignNiches").value.split(",").map(x=>x.trim()).filter(Boolean)});$("campaignName").value="";$("campaignNiches").value="";await refresh()}catch(e){alert(e.message)}};
-$("createJob").onclick=async()=>{const type=$("jobType").value;if(type==="clip"&&!$("rights").checked){$("jobError").textContent="Confirm that you own or are licensed to use the source video.";return}try{$("jobError").textContent="";await api("/api/jobs","POST",{title:$("jobTitle").value,job_type:type,niche:$("niche").value,platforms:JSON.parse($("platforms").value),rights_confirmed:$("rights").checked});$("jobTitle").value="";$("rights").checked=false;await refresh()}catch(e){$("jobError").textContent=e.message}};
+$("createJob").onclick=async()=>{const type="clip";if(!$("rights").checked){$("jobError").textContent="Confirm that you own or are licensed to use the source video.";return}try{$("jobError").textContent="";await api("/api/jobs","POST",{title:$("jobTitle").value,job_type:type,source_video_id:$("sourceVideoId").value.trim(),niche:$("niche").value,platforms:JSON.parse($("platforms").value),rights_confirmed:true});$("jobTitle").value="";$("sourceVideoId").value="";$("rights").checked=false;await refresh()}catch(e){$("jobError").textContent=e.message}};
 async function loadDevices(){
  try{
   const d=await api("/api/devices");
@@ -99,11 +99,19 @@ export default {
       return json({ok:true,device_id:device.id,server_time:now})
     }
     if(path==="/api/agent/jobs/claim"&&method==="POST"){
-      const job=await env.DB.prepare("SELECT id,title,job_type,niche,platforms,rights_confirmed,created_at FROM video_jobs WHERE user_id=? AND status='queued' ORDER BY created_at ASC LIMIT 1").bind(device.user_id).first();
+      const job=await env.DB.prepare("SELECT id,title,job_type,niche,source_url,platforms,rights_confirmed,created_at FROM video_jobs WHERE user_id=? AND status='queued' ORDER BY created_at ASC LIMIT 1").bind(device.user_id).first();
       if(!job)return json({job:null});
       const claim=await env.DB.prepare("UPDATE video_jobs SET status='discovering',local_device_id=?,claimed_at=?,updated_at=? WHERE id=? AND status='queued'").bind(device.id,now,now,job.id).run();
       if(!claim.meta||claim.meta.changes!==1)return json({job:null});
       return json({job:{...job,platforms:JSON.parse(job.platforms||"[]"),local_device_id:device.id,status:"discovering"}})
+    }
+    const statusMatch=path.match(/^\/api\/agent\/jobs\/([0-9a-f-]{36})\/status$/i);
+    if(statusMatch&&method==="POST"){
+      const status=String(body.status||"");
+      if(!["rendering","checking","ready","failed"].includes(status))return fail("Invalid job status");
+      const result=await env.DB.prepare("UPDATE video_jobs SET status=?,error_message=?,updated_at=? WHERE id=? AND user_id=? AND local_device_id=? AND status IN ('discovering','rendering','checking')").bind(status, status==="failed"?String(body.error||"Processing failed").slice(0,1000):null, now, statusMatch[1], device.user_id, device.id).run();
+      if(!result.meta||result.meta.changes!==1)return fail("Job not found, not claimed by this device, or already completed",409);
+      return json({ok:true,id:statusMatch[1],status});
     }
     return fail("Agent route not found",404)
    }
@@ -136,12 +144,13 @@ export default {
     const rows=await env.DB.prepare("SELECT id,title,job_type,niche,platforms,status,created_at,rights_confirmed FROM video_jobs WHERE user_id=? ORDER BY created_at DESC LIMIT 50").bind(user.id).all();return json({jobs:(rows.results||[]).map(x=>({...x,platforms:JSON.parse(x.platforms||"[]")}))})
    }
    if(path==="/api/jobs"&&method==="POST"){
-    const title=String(body.title||"").trim(),type=String(body.job_type||""),niche=String(body.niche||"").slice(0,80),platforms=Array.isArray(body.platforms)?body.platforms.filter(x=>["youtube","instagram"].includes(x)):[],rights=body.rights_confirmed===true;
+    const title=String(body.title||"").trim(),type=String(body.job_type||""),niche=String(body.niche||"").slice(0,80),platforms=Array.isArray(body.platforms)?body.platforms.filter(x=>["youtube","instagram"].includes(x)):[],rights=body.rights_confirmed===true,sourceId=String(body.source_video_id||"").trim();
     if(title.length<3||title.length>140)return fail("Title must be 3–140 characters");
     if(!["clip","original"].includes(type))return fail("Invalid job type");
     if(!platforms.length)return fail("Select at least one platform");
     if(type==="clip"&&!rights)return fail("Rights confirmation is required for clip jobs");
-    const id=crypto.randomUUID();await env.DB.prepare("INSERT INTO video_jobs(id,user_id,job_type,title,niche,platforms,rights_confirmed,status) VALUES(?,?,?,?,?,?,?,'queued')").bind(id,user.id,type,title,niche,JSON.stringify(platforms),rights?1:0).run();return json({id,status:"queued"},201)
+    if(type==="clip"&&!/^[A-Za-z0-9_-]{11}$/.test(sourceId))return fail("Enter a valid 11-character YouTube video ID");
+    const id=crypto.randomUUID();await env.DB.prepare("INSERT INTO video_jobs(id,user_id,job_type,title,niche,source_url,platforms,rights_confirmed,status) VALUES(?,?,?,?,?,?,?, ?,'queued')").bind(id,user.id,type,title,niche,sourceId,JSON.stringify(platforms),rights?1:0).run();return json({id,status:"queued"},201)
    }
    return fail("API route not found",404)
   }
