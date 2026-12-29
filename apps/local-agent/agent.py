@@ -13,7 +13,12 @@ FOLDERS = ["intake", "originals", "licensed-clips", "generated", "rendered", "pu
 
 def request(path, method="GET", data=None, token=None):
     body = None if data is None else json.dumps(data).encode("utf-8")
-    headers = {"Accept": "application/json"}
+    headers = {
+        "Accept": "application/json",
+        # workers.dev applies Browser Integrity Check to automated clients.
+        # Identify this legitimate local agent instead of urllib's default UA.
+        "User-Agent": "ViralFlowAI-LocalAgent/0.1 (+https://github.com/Aman12357/ViralFlowAI)",
+    }
     if body is not None:
         headers["Content-Type"] = "application/json"
     if token:
