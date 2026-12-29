@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-$Root = "C:\\ViralFlowAI"
+$Root = "C:\ViralFlowAI"
 $RepoPath = Join-Path $Root "app"
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
 
@@ -28,4 +28,4 @@ if (Test-Path (Join-Path $RepoPath ".git")) {
   git clone https://github.com/Aman12357/ViralFlowAI.git $RepoPath
 }
 
-powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RepoPath "apps\\local-agent\\Start-ViralFlow.ps1")
+powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RepoPath "apps\local-agent\Start-ViralFlow.ps1")
