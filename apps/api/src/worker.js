@@ -42,7 +42,9 @@ async function derive(password,salt){const key=await crypto.subtle.importKey("ra
 function b64(bytes){let s="";for(const b of bytes)s+=String.fromCharCode(b);return btoa(s).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_")}
 async function sign(payload,secret){const head=enc(JSON.stringify({alg:"HS256",typ:"JWT"}));const body=enc(JSON.stringify(payload));const data=head+"."+body;const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);const sig=await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(data));return data+"."+b64(new Uint8Array(sig))}
 async function verify(token,secret){try{const [h,p,s]=token.split(".");if(!h||!p||!s)return null;const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["verify"]);const ok=await crypto.subtle.verify("HMAC",key,Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0)),new TextEncoder().encode(h+"."+p));if(!ok)return null;const data=JSON.parse(dec(p));if(data.exp<Date.now()/1000)return null;return data}catch{return null}}
-async function userFrom(request,env){const h=request.headers.get("authorization")||"";const token=h.startsWith("Bearer ")?h.slice(7):"";const p=await verify(token,env.JWT_SECRET);if(!p?.sub)return null;return await env.DB.prepare("SELECT id,email,display_name FROM app_users WHERE id=?").bind(p.sub).first()}
+async function tokenHash(token){const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token));return b64(new Uint8Array(digest))}
+async function createSession(env,userId){const token=b64(crypto.getRandomValues(new Uint8Array(32)));const hash=await tokenHash(token);const expires=new Date(Date.now()+86400000).toISOString();await env.DB.prepare("INSERT INTO user_sessions(id,user_id,token_hash,expires_at) VALUES(?,?,?,?)").bind(crypto.randomUUID(),userId,hash,expires).run();return token}
+async function userFrom(request,env){const h=request.headers.get("authorization")||"";const token=h.startsWith("Bearer ")?h.slice(7):"";if(!token)return null;const hash=await tokenHash(token);const row=await env.DB.prepare("SELECT u.id,u.email,u.display_name FROM user_sessions s JOIN app_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?").bind(hash,new Date().toISOString()).first();return row||null}
 export default {
  async fetch(request,env){
   const url=new URL(request.url);const path=url.pathname;const method=request.method;
@@ -60,14 +62,14 @@ export default {
     const existing=await env.DB.prepare("SELECT id FROM app_users WHERE email=?").bind(email).first();if(existing)return fail("An account with this email already exists",409);
     const id=crypto.randomUUID(),salt=crypto.getRandomValues(new Uint8Array(16)),hash=await derive(password,salt);
     await env.DB.prepare("INSERT INTO app_users(id,email,password_hash,display_name) VALUES(?,?,?,?)").bind(id,email,"pbkdf2$150000$"+b64(salt)+"$"+b64(hash),name).run();
-    const token=await sign({sub:id,iat:Math.floor(Date.now()/1000),exp:Math.floor(Date.now()/1000)+86400},env.JWT_SECRET);return json({token,user:{id,email,display_name:name}},201)
+    const token=await createSession(env,id);return json({token,user:{id,email,display_name:name}},201)
    }
    if(path==="/api/auth/login"&&method==="POST"){
     const email=String(body.email||"").trim().toLowerCase(),password=String(body.password||"");
     const u=await env.DB.prepare("SELECT id,email,password_hash,display_name FROM app_users WHERE email=?").bind(email).first();if(!u)return fail("Email or password is incorrect",401);
     const parts=u.password_hash.split("$");if(parts.length!==4)return fail("Account credential format is invalid",500);
     const candidate=await derive(password,Uint8Array.from(atob(parts[2].replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0)));if(b64(candidate)!==parts[3])return fail("Email or password is incorrect",401);
-    const token=await sign({sub:u.id,iat:Math.floor(Date.now()/1000),exp:Math.floor(Date.now()/1000)+86400},env.JWT_SECRET);return json({token,user:{id:u.id,email:u.email,display_name:u.display_name}})
+    const token=await createSession(env,u.id);return json({token,user:{id:u.id,email:u.email,display_name:u.display_name}})
    }
    const user=await userFrom(request,env);if(!user)return fail("Sign in required",401);
    if(path==="/api/me"&&method==="GET")return json({user});
