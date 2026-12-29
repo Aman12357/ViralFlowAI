@@ -1,0 +1,8 @@
+{
+  "channel_ids": ["UC_REPLACE_WITH_CREATOR_CHANNEL_ID"],
+  "poll_minutes": 30,
+  "clips_per_video": 3,
+  "clip_seconds": 45,
+  "whisper_model": "base",
+  "auto_upload": false
+}
