@@ -19,8 +19,22 @@ def request(path, method="GET", data=None, token=None):
     if token:
         headers["Authorization"] = "Bearer " + token
     req = urllib.request.Request(API + path, data=body, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=25) as response:
-        return json.loads(response.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=25) as response:
+            raw = response.read().decode("utf-8", "replace")
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as exc:
+        # Preserve the server/Cloudflare response so pairing failures are diagnosable.
+        detail = exc.read().decode("utf-8", "replace").strip()
+        ray = exc.headers.get("cf-ray", "not provided")
+        content_type = exc.headers.get("content-type", "unknown")
+        server = exc.headers.get("server", "unknown")
+        message = (
+            f"HTTP {exc.code} {exc.reason} for {path}; "
+            f"server={server}; content-type={content_type}; cf-ray={ray}; "
+            f"response={detail[:1000] or '(empty response)'}"
+        )
+        raise RuntimeError(message) from exc
 
 def prepare_storage():
     ROOT.mkdir(parents=True, exist_ok=True)
