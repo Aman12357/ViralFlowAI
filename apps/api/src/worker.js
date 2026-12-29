@@ -33,6 +33,7 @@ async function auth(mode){$("authError").textContent="";try{const d=await api("/
 $("loginBtn").onclick=()=>auth("login");$("registerBtn").onclick=()=>auth("register");$("logoutBtn").onclick=()=>{token="";localStorage.removeItem("vf_token");showApp(false)};
 $("createCampaign").onclick=async()=>{try{await api("/api/campaigns","POST",{name:$("campaignName").value,niches:$("campaignNiches").value.split(",").map(x=>x.trim()).filter(Boolean)});$("campaignName").value="";$("campaignNiches").value="";await refresh()}catch(e){alert(e.message)}};
 $("createJob").onclick=async()=>{const type="clip";if(!$("rights").checked){$("jobError").textContent="Confirm that you own or are licensed to use the source video.";return}try{$("jobError").textContent="";await api("/api/jobs","POST",{title:$("jobTitle").value,job_type:type,source_video_id:$("sourceVideoId").value.trim(),niche:$("niche").value,platforms:JSON.parse($("platforms").value),rights_confirmed:true});$("jobTitle").value="";$("sourceVideoId").value="";$("rights").checked=false;await refresh()}catch(e){$("jobError").textContent=e.message}};
+setInterval(()=>{if(token&&!$("app").classList.contains("hidden"))refresh().catch(()=>{})},12000);
 async function loadDevices(){
  try{
   const d=await api("/api/devices");
@@ -141,7 +142,7 @@ export default {
     const id=crypto.randomUUID();await env.DB.prepare("INSERT INTO campaigns(id,user_id,name,niches,platforms,auto_publish) VALUES(?,?,?,?,?,0)").bind(id,user.id,name,JSON.stringify(niches),JSON.stringify(["youtube","instagram"])).run();return json({id,name,niches,status:"active"},201)
    }
    if(path==="/api/jobs"&&method==="GET"){
-    const rows=await env.DB.prepare("SELECT id,title,job_type,niche,platforms,status,created_at,rights_confirmed FROM video_jobs WHERE user_id=? ORDER BY created_at DESC LIMIT 50").bind(user.id).all();return json({jobs:(rows.results||[]).map(x=>({...x,platforms:JSON.parse(x.platforms||"[]")}))})
+    const rows=await env.DB.prepare("SELECT id,title,job_type,niche,platforms,status,created_at,rights_confirmed,error_message FROM video_jobs WHERE user_id=? ORDER BY created_at DESC LIMIT 50").bind(user.id).all();return json({jobs:(rows.results||[]).map(x=>({...x,platforms:JSON.parse(x.platforms||"[]")}))})
    }
    if(path==="/api/jobs"&&method==="POST"){
     const title=String(body.title||"").trim(),type=String(body.job_type||""),niche=String(body.niche||"").slice(0,80),platforms=Array.isArray(body.platforms)?body.platforms.filter(x=>["youtube","instagram"].includes(x)):[],rights=body.rights_confirmed===true,sourceId=String(body.source_video_id||"").trim();
