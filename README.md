@@ -10,49 +10,39 @@ ViralFlow AI is a local-first YouTube Shorts workflow. Cloudflare Worker + D1 pr
 - D1: `viralflowai-db`
 - R2 is not required or enabled.
 
-## Local YouTube automation (new)
+## Local YouTube Shorts automation
 
-The automation runner in `apps/local-agent/automation.py`:
-1. Polls configured public YouTube source channels using the official YouTube Data API.
-2. Waits for the corresponding creator-authorized original file in `C:\\ViralFlowAI\\storage\\intake\\<youtube_video_id>.<extension>`.
-3. Transcribes the file locally with Faster-Whisper.
-4. Ranks speech-rich candidate moments and renders up to three 9:16 clips with FFmpeg and burned-in captions.
-5. Optionally uploads rendered clips to the user's own YouTube channel through the official YouTube Data API OAuth flow.
+The dashboard queues a licensed clip job. Your paired Windows PC claims it, checks for the original source file, transcribes it locally with Faster-Whisper, selects speech-rich highlight windows, renders vertical 1080x1920 MP4 clips with burned-in captions, and updates the job status in the dashboard.
 
-**Important source limitation:** the YouTube Data API provides channel/video metadata, not a general-purpose download of the audiovisual file. This project does not scrape YouTube or bypass download restrictions. The source creator must supply the original file or an authorized transfer. Once that file arrives in the intake folder, highlight selection, editing, and (when explicitly enabled) upload are automated.
+1. Sign in to the dashboard and pair your Windows PC using the one-time code.
+2. In the dashboard, create a video job and enter its 11-character YouTube video ID.
+3. Place the creator-authorized original video file at `C:\\ViralFlowAI\\storage\\intake\\VIDEO_ID.mp4` (the filename must exactly match the ID).
+4. The local agent claims the queued job and processes it. Finished clips are saved in `C:\\ViralFlowAI\\storage\\rendered`.
+
+Only submit videos you own or have explicit permission to edit and redistribute. Keep the permission record. The YouTube Data API does not provide general-purpose access to download the audiovisual file; this workflow does not scrape YouTube or bypass platform restrictions.
 
 ## Windows setup
 
-Requirements: Windows 10/11, Python 3.10+, FFmpeg + ffprobe on PATH, and a YouTube Data API key.
+Requirements: Windows 10/11, Python 3.10+, internet access for dependency/model installation, and FFmpeg + ffprobe. The setup script attempts to install FFmpeg with winget if needed.
 
 1. Clone the repository:
    ```powershell
    git clone https://github.com/Aman12357/ViralFlowAI.git
    cd ViralFlowAI
    ```
-2. Create the local folders and config:
+2. Open the dashboard, create/sign in to your account, select **Generate one-time pairing code**, and keep that code ready.
+3. Run the local setup and agent:
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\\apps\\local-agent\\Start-ViralFlow.ps1
    ```
-   On first run the script creates `C:\\ViralFlowAI\\config.json`. Edit it and replace the example channel ID with the public channel IDs whose owners have granted permission.
-3. Set your YouTube Data API key in the current PowerShell session:
-   ```powershell
-   $env:YOUTUBE_DATA_API_KEY = "YOUR_API_KEY"
-   ```
-4. Put each creator-authorized source file into `C:\\ViralFlowAI\\storage\\intake` using the exact YouTube video ID as its filename, e.g. `VIDEO_ID.mp4`.
-5. Start the runner:
-   ```powershell
-   python .\\apps\\local-agent\\automation.py
-   ```
+4. Paste the pairing code when the agent asks. It stores the device credential locally under `%LOCALAPPDATA%\\ViralFlowAI\\agent.json`.
+5. Create a YouTube Shorts job in the dashboard and place its authorized original video file in the intake folder shown above.
 
-Install Python dependencies separately if needed:
-```powershell
-python -m pip install -r .\\apps\\local-agent\\requirements-automation.txt
-``
+The PC must remain on and connected to the internet while jobs are processed. The first Faster-Whisper run downloads the selected speech model to local storage. No Cloudflare R2 bucket is required.
 
 ## YouTube publishing
 
-Uploading is OFF by default. To enable it after testing:
+Uploading is OFF by default and is not part of the current dashboard queue flow. A later publishing integration must be explicitly configured and tested before it is enabled:
 - Create a Google Cloud project, enable YouTube Data API v3, and create an OAuth **Desktop app** client.
 - Save its downloaded client JSON as `C:\\ViralFlowAI\\youtube-client-secret.json`.
 - Set `"auto_upload": true` in `C:\\ViralFlowAI\\config.json`.
