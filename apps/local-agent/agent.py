@@ -2,6 +2,9 @@
 """ViralFlow AI local bridge. Polls the Worker outbound; never exposes a local port."""
 import json, os, pathlib, platform, sys, time, urllib.error, urllib.request
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import automation
+
 API = "https://viralflowai.ay670744.workers.dev"
 ROOT = pathlib.Path(r"C:\ViralFlowAI")
 CONFIG_DIR = pathlib.Path(os.environ.get("LOCALAPPDATA", pathlib.Path.home())) / "ViralFlowAI"
@@ -41,6 +44,41 @@ def enroll():
     print("Paired successfully. Device ID:", result["device_id"])
     print("Credential stored in:", CONFIG_FILE)
 
+def update_job(token, job_id, status, error=None):
+    payload = {"status": status}
+    if error:
+        payload["error"] = str(error)[:900]
+    return request("/api/agent/jobs/" + job_id + "/status", "POST", payload, token)
+
+def process_claimed_job(job, token):
+    job_id = job["id"]
+    video_id = job.get("source_url", "")
+    if not video_id or len(video_id) != 11:
+        update_job(token, job_id, "failed", "Job is missing a valid source video ID.")
+        return
+    if not automation.source_for(video_id):
+        update_job(token, job_id, "queued")
+        print("Waiting for authorized source file:", ROOT / "storage" / "intake" / (video_id + ".mp4"))
+        return
+    update_job(token, job_id, "rendering")
+    config = automation.load_json(automation.CONFIG, {
+        "clips_per_video": 3, "clip_seconds": 45, "whisper_model": "base", "auto_upload": False
+    })
+    item = {"video_id": video_id, "title": job.get("title", "ViralFlow Short")}
+    try:
+        ok, result = automation.process_one(item, config)
+        if ok:
+            update_job(token, job_id, "ready")
+            print("Job ready:", job_id, json.dumps(result))
+        else:
+            update_job(token, job_id, "failed", result)
+            print("Job failed:", job_id, result)
+    except Exception as exc:
+        try:
+            update_job(token, job_id, "failed", exc)
+        finally:
+            print("Job processing error:", job_id, str(exc))
+
 def main():
     prepare_storage()
     if "--enroll" in sys.argv or not CONFIG_FILE.exists():
@@ -59,7 +97,8 @@ def main():
                 temp = manifest.with_suffix(".json.tmp")
                 temp.write_text(json.dumps(job, indent=2), encoding="utf-8")
                 temp.replace(manifest)
-                print("Received job:", job.get("title", job["id"]), "->", manifest)
+                print("Received job:", job.get("title", job["id"]))
+                process_claimed_job(job, token)
             time.sleep(5 if job else 15)
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")
