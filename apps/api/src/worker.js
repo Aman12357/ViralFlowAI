@@ -113,8 +113,8 @@ export default {
     return json({pair_code:pairCode,expires_at:expires},201)
    }
    const revokeParts=path.split("/");
-   if(revokeMatch&&method==="POST"){
-    const result=await env.DB.prepare("UPDATE local_devices SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at IS NULL").bind(new Date().toISOString(),revokeMatch[1],user.id).run();
+   if(revokeParts.length===5&&revokeParts[1]==="api"&&revokeParts[2]==="devices"&&revokeParts[4]==="revoke"&&method==="POST"){
+    const result=await env.DB.prepare("UPDATE local_devices SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at IS NULL").bind(new Date().toISOString(),revokeParts[3],user.id).run();
     return json({revoked:!!(result.meta&&result.meta.changes===1)})
    }
    if(path==="/api/me"&&method==="GET")return json({user});
