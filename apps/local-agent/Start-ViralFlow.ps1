@@ -20,9 +20,5 @@ if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue) -or -not (Get-Comman
 }
 ffmpeg -version | Out-Null
 ffprobe -version | Out-Null
-Write-Host "Setup complete. Set YOUTUBE_DATA_API_KEY, configure $ConfigPath, then run automation.py."
-if ($env:YOUTUBE_DATA_API_KEY) {
-  python (Join-Path $PSScriptRoot "automation.py")
-} else {
-  Write-Host 'Set it for this session with: $env:YOUTUBE_DATA_API_KEY = "YOUR_API_KEY"'
-}
+Write-Host "Setup complete. Open your ViralFlow dashboard, generate a one-time pairing code, then pair this PC."
+python (Join-Path $PSScriptRoot "agent.py")
