@@ -1,0 +1,12 @@
+# Local secrets and runtime data
+.env
+.env.*
+!*.example
+C:/ViralFlowAI/
+youtube-client-secret.json
+youtube-token.json
+client_secret*.json
+token.json
+*.log
+__pycache__/
+*.py[cod]
