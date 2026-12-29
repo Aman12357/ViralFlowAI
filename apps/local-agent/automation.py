@@ -171,12 +171,15 @@ def process_one(item, config):
         shutil.copy2(source, original)
     probe = json.loads(run(["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", str(original)]))
     duration = float(probe["format"]["duration"])
+    if duration < 10:
+        return False, "source_video_too_short"
     segments = transcribe(original, config.get("whisper_model", "base"))
     highlights = choose_highlights(segments, duration, int(config.get("clips_per_video", 3)),
                                    int(config.get("clip_seconds", 45)))
     if not highlights:
         return False, "no_speech_highlights_found"
-    state = load_json(STATE, {"processed": {}})
+    if len(highlights) == 0:
+        return False, "no_valid_highlights"
     results = []
     for i, highlight in enumerate(highlights, 1):
         out = ROOT / "storage" / "rendered" / f"{video_id}_short_{i}.mp4"
@@ -190,8 +193,6 @@ def process_one(item, config):
             dest.write_bytes(out.read_bytes())
         results.append({"file": str(out), "start": highlight["start"], "end": highlight["end"],
                         "score": round(highlight["score"], 2), "youtube_url": published_url})
-    state["processed"][video_id] = {"at": datetime.now(timezone.utc).isoformat(), "clips": results}
-    save_json(STATE, state)
     return True, results
 
 def main():
@@ -217,8 +218,10 @@ def main():
                     continue
                 ok, result = process_one(item, config)
                 if ok:
+                    state.setdefault("processed", {})[vid] = {"at": datetime.now(timezone.utc).isoformat(), "clips": result}
                     print("Rendered:", vid, json.dumps(result))
                 else:
+                    state.setdefault("attempts", {})[vid] = {"at": datetime.now(timezone.utc).isoformat(), "status": result}
                     print("Source pending/skip:", vid, result)
             save_json(STATE, state)
         except Exception as exc:
