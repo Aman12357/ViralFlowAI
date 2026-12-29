@@ -6,11 +6,11 @@ source file in storage/intake/<video_id>.<ext>, finds speech-rich highlight wind
 with local Whisper transcription, renders vertical clips with FFmpeg, and optionally
 uploads them to the user's own YouTube channel using OAuth.
 """
-import argparse, json, os, re, subprocess, sys, time
+import argparse, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 from datetime import datetime, timezone
 
-ROOT = Path(r"C:\\ViralFlowAI")
+ROOT = Path("C:/ViralFlowAI")
 CONFIG = ROOT / "config.json"
 STATE = ROOT / "state.json"
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
@@ -168,7 +168,7 @@ def process_one(item, config):
         return False, "waiting_for_creator_authorized_source_file"
     original = ROOT / "storage" / "originals" / (video_id + source.suffix.lower())
     if source != original:
-        original.write_bytes(source.read_bytes())
+        shutil.copy2(source, original)
     probe = json.loads(run(["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", str(original)]))
     duration = float(probe["format"]["duration"])
     segments = transcribe(original, config.get("whisper_model", "base"))
@@ -201,8 +201,10 @@ def main():
     ensure_dirs()
     config = load_json(CONFIG, {"channel_ids": [], "poll_minutes": 30, "auto_upload": False,
                                 "clips_per_video": 3, "clip_seconds": 45, "whisper_model": "base"})
-    if not config.get("channel_ids"):
-        raise SystemExit("Add YouTube source channel IDs to C:\\ViralFlowAI\\config.json.")
+    channel_ids = [x.strip() for x in config.get("channel_ids", []) if isinstance(x, str) and x.strip() and not x.startswith("UC_REPLACE")]
+    if not channel_ids:
+        raise SystemExit("Add permitted YouTube source channel IDs to C:/ViralFlowAI/config.json.")
+    config["channel_ids"] = channel_ids
     api = youtube_api()
     print("ViralFlow automation running. Local storage:", ROOT)
     while True:
