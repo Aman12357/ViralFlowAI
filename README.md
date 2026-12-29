@@ -1,78 +1,76 @@
 # ViralFlow AI
 
-ViralFlow AI is an early-stage short-video workflow dashboard for original AI-generated video concepts and clips from content the user owns or is licensed to use. The first target platforms are YouTube Shorts and Instagram Reels.
+ViralFlow AI is a local-first YouTube Shorts workflow. Cloudflare Worker + D1 provide the web dashboard and account/job metadata; your Windows PC stores and renders video files under `C:\\ViralFlowAI`.
 
 ## Live deployment
 
-- Dashboard + API: https://viralflowai.ay670744.workers.dev
+- Dashboard/API: https://viralflowai.ay670744.workers.dev
+- GitHub: https://github.com/Aman12357/ViralFlowAI
 - Cloudflare Worker: `viralflowai`
-- Database: Cloudflare D1 `viralflowai-db` (APAC)
-- Worker config: `wrangler.jsonc`
+- D1: `viralflowai-db`
+- R2 is not required or enabled.
 
-## Implemented
+## Local YouTube automation (new)
 
-- Responsive browser dashboard.
-- Email/password registration and login.
-- Password hashing with PBKDF2-SHA-256.
-- Random opaque bearer sessions; only SHA-256 session-token hashes are stored in D1.
-- User-scoped campaign creation and listing.
-- User-scoped video-job creation and listing.
-- Original-video and licensed-clip job types.
-- Platform selection for YouTube Shorts and Instagram Reels.
-- Rights confirmation is mandatory for clip jobs.
-- Automatic publishing is disabled by default and is not implemented yet.
+The automation runner in `apps/local-agent/automation.py`:
+1. Polls configured public YouTube source channels using the official YouTube Data API.
+2. Waits for the corresponding creator-authorized original file in `C:\\ViralFlowAI\\storage\\intake\\<youtube_video_id>.<extension>`.
+3. Transcribes the file locally with Faster-Whisper.
+4. Ranks speech-rich candidate moments and renders up to three 9:16 clips with FFmpeg and burned-in captions.
+5. Optionally uploads rendered clips to the user's own YouTube channel through the official YouTube Data API OAuth flow.
 
-## Database
+**Important source limitation:** the YouTube Data API provides channel/video metadata, not a general-purpose download of the audiovisual file. This project does not scrape YouTube or bypass download restrictions. The source creator must supply the original file or an authorized transfer. Once that file arrives in the intake folder, highlight selection, editing, and (when explicitly enabled) upload are automated.
 
-SQL migrations are in `apps/api/migrations/`. The D1 schema includes users, sessions, campaigns, media assets, video jobs, social accounts, publishing records and analytics.
+## Windows setup
 
-The D1 database has been provisioned and the migrations applied to the connected Cloudflare account.
+Requirements: Windows 10/11, Python 3.10+, FFmpeg + ffprobe on PATH, and a YouTube Data API key.
 
-## Remaining integrations
+1. Clone the repository:
+   ```powershell
+   git clone https://github.com/Aman12357/ViralFlowAI.git
+   cd ViralFlowAI
+   ```
+2. Create the local folders and config:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\\apps\\local-agent\\Start-ViralFlow.ps1
+   ```
+   On first run the script creates `C:\\ViralFlowAI\\config.json`. Edit it and replace the example channel ID with the public channel IDs whose owners have granted permission.
+3. Set your YouTube Data API key in the current PowerShell session:
+   ```powershell
+   $env:YOUTUBE_DATA_API_KEY = "YOUR_API_KEY"
+   ```
+4. Put each creator-authorized source file into `C:\\ViralFlowAI\\storage\\intake` using the exact YouTube video ID as its filename, e.g. `VIDEO_ID.mp4`.
+5. Start the runner:
+   ```powershell
+   python .\\apps\\local-agent\\automation.py
+   ```
 
-- R2 is not enabled on the Cloudflare account yet, so video upload/storage is not active.
-- Video rendering requires a separate Python + FFmpeg worker; heavy FFmpeg processing is not suitable for a Cloudflare Worker runtime.
-- Queue-based processing, media upload, AI provider configuration and social OAuth/publishing are not yet connected.
-- Publishing must use the official YouTube and Instagram APIs, with user-approved OAuth scopes and idempotent retries.
-- Automated publishing must remain disabled until rights, safety, quality and platform-permission checks are implemented.
+Install Python dependencies separately if needed:
+```powershell
+python -m pip install -r .\\apps\\local-agent\\requirements-automation.txt
+``
 
-## Local development
+## YouTube publishing
 
-Install Node.js, then run:
+Uploading is OFF by default. To enable it after testing:
+- Create a Google Cloud project, enable YouTube Data API v3, and create an OAuth **Desktop app** client.
+- Save its downloaded client JSON as `C:\\ViralFlowAI\\youtube-client-secret.json`.
+- Set `"auto_upload": true` in `C:\\ViralFlowAI\\config.json`.
+- The first upload opens a Google consent window; sign in to the channel you own. OAuth credentials are stored locally in `youtube-token.json`.
+- Videos are uploaded as **Private** initially. Change privacy/publishing policy only after verifying the clips, permissions, and account settings.
 
-```bash
-npm install
-npm run dev
-```
+YouTube API quota limits apply. Google OAuth verification and API policies also apply. Never commit API keys, OAuth client files, or token files to GitHub.
 
-Deploy from an authenticated Cloudflare CLI session:
+## Configuration example
 
-```bash
-npm run deploy
-```
+See `apps/local-agent/config.example.json`. Options include source `channel_ids`, polling interval, number/length of clips, Whisper model size, and `auto_upload`.
 
-The deployed Worker needs the D1 binding named `DB` pointing to `viralflowai-db`.
+## Security and operational notes
 
-## Safety
-
-Only process videos the user owns or has permission to use. Do not scrape private content or bypass platform controls. Do not store raw social OAuth tokens. This is an MVP scaffold, not a production-ready autonomous publishing system.
-
-## Local Windows storage bridge
-
-Cloudflare R2 is not required. The optional local agent uses the Windows PC as the video workspace:
-
-- Storage root: `C:\ViralFlowAI\storage`
-- Folders: `originals`, `licensed-clips`, `generated`, `rendered`, `published`, `inbox`, and `failed`.
-- The agent makes outbound HTTPS requests to the Worker; it does not open a listening port or expose the PC filesystem.
-- Device pairing uses a one-time code (10-minute expiry). The Worker stores only a hash of the device token; the token is shown only once and can be revoked from the dashboard.
-- Agent credentials are stored under `%LOCALAPPDATA%\ViralFlowAI\agent.json`, separate from media files.
-
-### Setup on Windows
-
-1. Clone or download this repository.
-2. Install Python 3.10 or newer.
-3. From the repository root, run `python apps/local-agent/agent.py --enroll`.
-4. In the dashboard, sign in and generate a one-time pairing code under **Local PC storage**.
-5. Paste the code into the agent prompt. Keep the agent running while the PC is online.
-
-The first bridge version securely claims queued job metadata and writes manifests into `C:\ViralFlowAI\storage\inbox`. It does not yet render videos, accept large uploads from the browser, or publish to social platforms. Those stages will be added separately. The PC must be awake and connected to the internet to receive jobs.
+- Local processing and storage do not require Cloudflare R2.
+- The local device bridge makes outbound HTTPS requests only; it does not expose a local listening port.
+- Device pairing uses one-time codes and revocable device credentials.
+- Keep Windows awake and online for scheduled monitoring and processing.
+- The current highlight ranker is a local heuristic over Whisper transcripts, not a guarantee of viral performance or a full semantic video-understanding model.
+- Do not process videos unless the creator has granted the required rights for editing and redistribution. Keep written permission records.
+- Never scrape private content, bypass platform controls, or upload content without rights.
