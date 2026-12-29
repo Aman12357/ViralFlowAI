@@ -28,7 +28,7 @@ async function api(path,method="GET",body){const r=await fetch(path,{method,head
 function showApp(on){$("auth").classList.toggle("hidden",on);$("app").classList.toggle("hidden",!on)}
 function esc(s){return String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 async function refresh(){const [c,j]=await Promise.all([api("/api/campaigns"),api("/api/jobs")]);$("campaignCount").textContent=c.campaigns.length;$("jobCount").textContent=j.jobs.length;$("campaigns").innerHTML=c.campaigns.length?c.campaigns.map(x=>'<div class="item"><div><b>'+esc(x.name)+'</b><div class="muted">'+esc(x.niches.join(", "))+'</div></div><span class="pill">'+esc(x.status)+'</span></div>').join(""):'<div class="empty">No campaigns yet.</div>';$("jobs").innerHTML=j.jobs.length?j.jobs.map(x=>'<div class="item"><div><b>'+esc(x.title)+'</b><div class="muted">'+esc(x.job_type)+' · '+esc(x.niche)+' · '+esc(x.created_at.slice(0,10))+'</div></div><span class="pill">'+esc(x.status)+'</span></div>').join(""):'<div class="empty">No jobs yet. Create your first one above.</div>'}
-async function enter(){try{await api("/api/me");showApp(true);await refresh()}catch(e){token="";localStorage.removeItem("vf_token");showApp(false)}}
+async function enter(){try{await api("/api/me");showApp(true);await refresh();await loadDevices()}catch(e){token="";localStorage.removeItem("vf_token");showApp(false)}}
 async function auth(mode){$("authError").textContent="";try{const d=await api("/api/auth/"+mode,"POST",{email:$("email").value,password:$("password").value,display_name:$("displayName").value});token=d.token;localStorage.setItem("vf_token",token);await enter()}catch(e){$("authError").textContent=e.message}}
 $("loginBtn").onclick=()=>auth("login");$("registerBtn").onclick=()=>auth("register");$("logoutBtn").onclick=()=>{token="";localStorage.removeItem("vf_token");showApp(false)};
 $("createCampaign").onclick=async()=>{try{await api("/api/campaigns","POST",{name:$("campaignName").value,niches:$("campaignNiches").value.split(",").map(x=>x.trim()).filter(Boolean)});$("campaignName").value="";$("campaignNiches").value="";await refresh()}catch(e){alert(e.message)}};
@@ -112,7 +112,7 @@ export default {
     await env.DB.prepare("INSERT INTO device_pair_codes(id,user_id,code_hash,expires_at) VALUES(?,?,?,?)").bind(id,user.id,codeHash,expires).run();
     return json({pair_code:pairCode,expires_at:expires},201)
    }
-   const revokeMatch=path.match(/^\\/api\\/devices\\/([a-f0-9-]+)\\/revoke$/);
+   const revokeParts=path.split("/");
    if(revokeMatch&&method==="POST"){
     const result=await env.DB.prepare("UPDATE local_devices SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at IS NULL").bind(new Date().toISOString(),revokeMatch[1],user.id).run();
     return json({revoked:!!(result.meta&&result.meta.changes===1)})
