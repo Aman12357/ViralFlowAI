@@ -18,6 +18,7 @@ const html = String.raw`<!doctype html>
 <label class="muted"><input id="rights" type="checkbox"> I own or have permission to use all source material for this job.</label>
 <div class="notice">Jobs are saved to your workspace. Video rendering, social OAuth and publishing integrations are not enabled yet.</div><button class="btn" id="createJob">Add to queue</button><div id="jobError" class="error"></div></section>
 <section class="card"><h2>Campaigns</h2><div class="field"><label>Campaign name</label><input id="campaignName" placeholder="My short-video channel"></div><div class="field"><label>Niches (comma separated)</label><input id="campaignNiches" placeholder="AI, education, business"></div><button class="btn secondary" id="createCampaign">Create campaign</button><div id="campaigns" class="list" style="margin-top:15px"></div></section></div>
+<section class="card" style="margin-top:18px"><h2>Local PC storage</h2><p class="muted">Pair this account with your Windows PC to receive jobs and save manifests under C:\\ViralFlowAI.</p><button class="btn secondary" id="pairDevice">Generate one-time pairing code</button><div id="pairCode" class="notice hidden"></div><div id="devices" class="list" style="margin-top:12px"><div class="empty">No local devices connected.</div></div></section>
 <section class="card" style="margin-top:18px"><h2>Recent video jobs</h2><div id="jobs" class="list"><div class="empty">No jobs yet.</div></div></section>
 <div class="footer">ViralFlow AI · Your content rights remain your responsibility · Automatic publishing disabled</div>
 </section></main>
@@ -32,6 +33,8 @@ async function auth(mode){$("authError").textContent="";try{const d=await api("/
 $("loginBtn").onclick=()=>auth("login");$("registerBtn").onclick=()=>auth("register");$("logoutBtn").onclick=()=>{token="";localStorage.removeItem("vf_token");showApp(false)};
 $("createCampaign").onclick=async()=>{try{await api("/api/campaigns","POST",{name:$("campaignName").value,niches:$("campaignNiches").value.split(",").map(x=>x.trim()).filter(Boolean)});$("campaignName").value="";$("campaignNiches").value="";await refresh()}catch(e){alert(e.message)}};
 $("createJob").onclick=async()=>{const type=$("jobType").value;if(type==="clip"&&!$("rights").checked){$("jobError").textContent="Confirm that you own or are licensed to use the source video.";return}try{$("jobError").textContent="";await api("/api/jobs","POST",{title:$("jobTitle").value,job_type:type,niche:$("niche").value,platforms:JSON.parse($("platforms").value),rights_confirmed:$("rights").checked});$("jobTitle").value="";$("rights").checked=false;await refresh()}catch(e){$("jobError").textContent=e.message}};
+async function loadDevices(){try{const d=await api("/api/devices");$("devices").innerHTML=d.devices.length?d.devices.map(x=>'<div class="item"><div><b>'+esc(x.name)+'</b><div class="muted">Last seen: '+esc(x.last_seen_at||"Not connected yet")+'</div></div><span class="pill">'+(x.revoked_at?"Revoked":"Active")+'</span></div>').join(""):'<div class="empty">No local devices paired.</div>'}catch(e){$("devices").textContent=e.message}}
+$("pairDevice").onclick=async()=>{try{const d=await api("/api/devices/pair-code","POST",{device_name:"Windows PC"});$("pairCode").classList.remove("hidden");$("pairCode").innerHTML='<b>One-time code (expires in 10 minutes):</b><br><span style="font-size:22px;font-weight:800;letter-spacing:2px">'+esc(d.pair_code)+'</span><br>Run python agent.py --enroll on your PC and paste this code.';await loadDevices()}catch(e){alert(e.message)}};
 enter();
 </script></body></html>`;
 const json = (data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
@@ -67,7 +70,53 @@ export default {
     const candidate=await derive(password,Uint8Array.from(atob(parts[2].replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0)));if(b64(candidate)!==parts[3])return fail("Email or password is incorrect",401);
     const token=await createSession(env,u.id);return json({token,user:{id:u.id,email:u.email,display_name:u.display_name}})
    }
+   if(path==="/api/agent/enroll"&&method==="POST"){
+    const code=String(body.pair_code||"").trim(),name=String(body.device_name||"Windows PC").slice(0,100);
+    if(code.length<8||code.length>64)return fail("Invalid pairing code");
+    const codeHash=await tokenHash(code),now=new Date().toISOString();
+    const pair=await env.DB.prepare("SELECT id,user_id FROM device_pair_codes WHERE code_hash=? AND used_at IS NULL AND expires_at>?").bind(codeHash,now).first();
+    if(!pair)return fail("Pairing code is invalid, expired, or already used",401);
+    const consumed=await env.DB.prepare("UPDATE device_pair_codes SET used_at=? WHERE id=? AND used_at IS NULL AND expires_at>?").bind(now,pair.id,now).run();
+    if(!consumed.meta||consumed.meta.changes!==1)return fail("Pairing code has already been used",409);
+    const deviceId=crypto.randomUUID(),deviceToken=b64(crypto.getRandomValues(new Uint8Array(32))),deviceHash=await tokenHash(deviceToken);
+    await env.DB.prepare("INSERT INTO local_devices(id,user_id,name,token_hash,last_seen_at) VALUES(?,?,?,?,?)").bind(deviceId,pair.user_id,name,deviceHash,now).run();
+    return json({device_id:deviceId,device_token:deviceToken},201)
+   }
+   if(path.startsWith("/api/agent/")){
+    const auth=request.headers.get("authorization")||"",raw=auth.startsWith("Bearer ")?auth.slice(7):"";
+    if(!raw)return fail("Device authentication required",401);
+    const hash=await tokenHash(raw),device=await env.DB.prepare("SELECT id,user_id,name FROM local_devices WHERE token_hash=? AND revoked_at IS NULL").bind(hash).first();
+    if(!device)return fail("Device credential invalid or revoked",401);
+    const now=new Date().toISOString();
+    if(path==="/api/agent/heartbeat"&&method==="POST"){
+      await env.DB.prepare("UPDATE local_devices SET last_seen_at=? WHERE id=?").bind(now,device.id).run();
+      return json({ok:true,device_id:device.id,server_time:now})
+    }
+    if(path==="/api/agent/jobs/claim"&&method==="POST"){
+      const job=await env.DB.prepare("SELECT id,title,job_type,niche,platforms,rights_confirmed,created_at FROM video_jobs WHERE user_id=? AND status='queued' ORDER BY created_at ASC LIMIT 1").bind(device.user_id).first();
+      if(!job)return json({job:null});
+      const claim=await env.DB.prepare("UPDATE video_jobs SET status='discovering',local_device_id=?,claimed_at=?,updated_at=? WHERE id=? AND status='queued'").bind(device.id,now,now,job.id).run();
+      if(!claim.meta||claim.meta.changes!==1)return json({job:null});
+      return json({job:{...job,platforms:JSON.parse(job.platforms||"[]"),local_device_id:device.id,status:"discovering"}})
+    }
+    return fail("Agent route not found",404)
+   }
    const user=await userFrom(request,env);if(!user)return fail("Sign in required",401);
+   if(path==="/api/devices"&&method==="GET"){
+    const rows=await env.DB.prepare("SELECT id,name,last_seen_at,revoked_at,created_at FROM local_devices WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all();
+    return json({devices:rows.results||[]})
+   }
+   if(path==="/api/devices/pair-code"&&method==="POST"){
+    const pairCode=b64(crypto.getRandomValues(new Uint8Array(12))),codeHash=await tokenHash(pairCode),id=crypto.randomUUID(),expires=new Date(Date.now()+10*60*1000).toISOString();
+    await env.DB.prepare("DELETE FROM device_pair_codes WHERE user_id=? AND (used_at IS NOT NULL OR expires_at<=?)").bind(user.id,new Date().toISOString()).run();
+    await env.DB.prepare("INSERT INTO device_pair_codes(id,user_id,code_hash,expires_at) VALUES(?,?,?,?)").bind(id,user.id,codeHash,expires).run();
+    return json({pair_code:pairCode,expires_at:expires},201)
+   }
+   const revokeMatch=path.match(/^\\/api\\/devices\\/([a-f0-9-]+)\\/revoke$/);
+   if(revokeMatch&&method==="POST"){
+    const result=await env.DB.prepare("UPDATE local_devices SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at IS NULL").bind(new Date().toISOString(),revokeMatch[1],user.id).run();
+    return json({revoked:!!(result.meta&&result.meta.changes===1)})
+   }
    if(path==="/api/me"&&method==="GET")return json({user});
    if(path==="/api/campaigns"&&method==="GET"){
     const rows=await env.DB.prepare("SELECT id,name,niches,platforms,status,created_at FROM campaigns WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all();
