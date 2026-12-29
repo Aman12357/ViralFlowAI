@@ -9,7 +9,7 @@ API = "https://viralflowai.ay670744.workers.dev"
 ROOT = pathlib.Path(r"C:\ViralFlowAI")
 CONFIG_DIR = pathlib.Path(os.environ.get("LOCALAPPDATA", pathlib.Path.home())) / "ViralFlowAI"
 CONFIG_FILE = CONFIG_DIR / "agent.json"
-FOLDERS = ["originals", "licensed-clips", "generated", "rendered", "published", "inbox", "failed"]
+FOLDERS = ["intake", "originals", "licensed-clips", "generated", "rendered", "published", "inbox", "failed", "models"]
 
 def request(path, method="GET", data=None, token=None):
     body = None if data is None else json.dumps(data).encode("utf-8")
@@ -59,7 +59,7 @@ def process_claimed_job(job, token):
     if not automation.source_for(video_id):
         update_job(token, job_id, "queued")
         print("Waiting for authorized source file:", ROOT / "storage" / "intake" / (video_id + ".mp4"))
-        return
+        return False
     update_job(token, job_id, "rendering")
     config = automation.load_json(automation.CONFIG, {
         "clips_per_video": 3, "clip_seconds": 45, "whisper_model": "base", "auto_upload": False
@@ -78,6 +78,7 @@ def process_claimed_job(job, token):
             update_job(token, job_id, "failed", exc)
         finally:
             print("Job processing error:", job_id, str(exc))
+    return True
 
 def main():
     prepare_storage()
@@ -98,8 +99,10 @@ def main():
                 temp.write_text(json.dumps(job, indent=2), encoding="utf-8")
                 temp.replace(manifest)
                 print("Received job:", job.get("title", job["id"]))
-                process_claimed_job(job, token)
-            time.sleep(5 if job else 15)
+                waiting_for_file = process_claimed_job(job, token) is False
+                time.sleep(60 if waiting_for_file else 5)
+            else:
+                time.sleep(15)
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")
             print("API error", exc.code, detail[:500])
