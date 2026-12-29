@@ -33,7 +33,13 @@ async function auth(mode){$("authError").textContent="";try{const d=await api("/
 $("loginBtn").onclick=()=>auth("login");$("registerBtn").onclick=()=>auth("register");$("logoutBtn").onclick=()=>{token="";localStorage.removeItem("vf_token");showApp(false)};
 $("createCampaign").onclick=async()=>{try{await api("/api/campaigns","POST",{name:$("campaignName").value,niches:$("campaignNiches").value.split(",").map(x=>x.trim()).filter(Boolean)});$("campaignName").value="";$("campaignNiches").value="";await refresh()}catch(e){alert(e.message)}};
 $("createJob").onclick=async()=>{const type=$("jobType").value;if(type==="clip"&&!$("rights").checked){$("jobError").textContent="Confirm that you own or are licensed to use the source video.";return}try{$("jobError").textContent="";await api("/api/jobs","POST",{title:$("jobTitle").value,job_type:type,niche:$("niche").value,platforms:JSON.parse($("platforms").value),rights_confirmed:$("rights").checked});$("jobTitle").value="";$("rights").checked=false;await refresh()}catch(e){$("jobError").textContent=e.message}};
-async function loadDevices(){try{const d=await api("/api/devices");$("devices").innerHTML=d.devices.length?d.devices.map(x=>'<div class="item"><div><b>'+esc(x.name)+'</b><div class="muted">Last seen: '+esc(x.last_seen_at||"Not connected yet")+'</div></div><span class="pill">'+(x.revoked_at?"Revoked":"Active")+'</span></div>').join(""):'<div class="empty">No local devices paired.</div>'}catch(e){$("devices").textContent=e.message}}
+async function loadDevices(){
+ try{
+  const d=await api("/api/devices");
+  $("devices").innerHTML=d.devices.length?d.devices.map(x=>'<div class="item"><div><b>'+esc(x.name)+'</b><div class="muted">Last seen: '+esc(x.last_seen_at||"Not connected yet")+'</div></div><div><span class="pill">'+(x.revoked_at?"Revoked":"Active")+'</span> '+(!x.revoked_at?'<button class="btn secondary" data-revoke="'+esc(x.id)+'">Revoke</button>':"")+'</div></div>').join(""):'<div class="empty">No local devices paired.</div>';
+  $("devices").querySelectorAll("[data-revoke]").forEach(button=>button.onclick=async()=>{if(confirm("Revoke this PC connection?")){await api("/api/devices/"+button.getAttribute("data-revoke")+"/revoke","POST",{});await loadDevices()}});
+ }catch(e){$("devices").textContent=e.message}
+}
 $("pairDevice").onclick=async()=>{try{const d=await api("/api/devices/pair-code","POST",{device_name:"Windows PC"});$("pairCode").classList.remove("hidden");$("pairCode").innerHTML='<b>One-time code (expires in 10 minutes):</b><br><span style="font-size:22px;font-weight:800;letter-spacing:2px">'+esc(d.pair_code)+'</span><br>Run python agent.py --enroll on your PC and paste this code.';await loadDevices()}catch(e){alert(e.message)}};
 enter();
 </script></body></html>`;
